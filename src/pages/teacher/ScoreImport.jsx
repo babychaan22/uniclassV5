@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
 import { getClassroomGroups, getClassroomMembers } from "@/lib/teacherClassroom";
+import { saveCsv, fileStamp } from "@/lib/csvExport";
 
 import Papa from "papaparse";
 import Nova from "@/components/mascot/Nova";
@@ -99,14 +100,7 @@ export default function ScoreImport() {
   function downloadTemplate() {
     const gmap = Object.fromEntries(groups.map((g) => [g.id, g.group_number]));
     const rows = members.map((m) => [gmap[m.group_id] ?? "", m.last_name, m.first_name, "", "", "", ""]);
-    const csv = [TEMPLATE_HEADERS.join(","), ...rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `score-template-${selectedClassroom?.grade_level || "class"}-${selectedClassroom?.section || ""}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    saveCsv(`score-template-${fileStamp(selectedClassroom)}.csv`, TEMPLATE_HEADERS, rows);
   }
 
   const importKey = (row) => `${row.group_member_id}|${row.category}|${String(row.item_label || "").trim().toLowerCase()}`;
@@ -116,20 +110,48 @@ export default function ScoreImport() {
     const failMatching = [];
     const matched = [];
     for (const r of rows) {
+      // A blank row (the downloaded template ships every score column empty)
+      // must never become a real 0 score for an empty item label.
+      const hasContent = [r.item_label, r.category, r.score, r.max_score]
+        .some((v) => String(v ?? "").trim() !== "");
+      if (!hasContent) continue;
+      const category = String(r.category || "").trim().toLowerCase();
+      const score = Number(r.score);
+      const maxScore = Number(r.max_score);
+      if (!CATEGORIES.includes(category)) {
+        failMatching.push({ row: r, reason: `unknown category "${r.category || "blank"}" (use ${CATEGORIES.join(", ")})` });
+        continue;
+      }
+      if (!String(r.item_label || "").trim()) {
+        failMatching.push({ row: r, reason: "missing item label" });
+        continue;
+      }
+      if (!String(r.score ?? "").trim()) {
+        failMatching.push({ row: r, reason: "score is blank" });
+        continue;
+      }
+      if (Number.isNaN(score)) {
+        failMatching.push({ row: r, reason: `score "${r.score}" is not a number` });
+        continue;
+      }
       const mem = members.find((m) =>
         groups.find((g) => g.id === m.group_id)?.group_number === Number(r.group_number) &&
         norm(m.last_name) === norm(r.last_name) && norm(m.first_name) === norm(r.first_name)
       );
-      if (!mem) { failMatching.push(r); continue; }
+      if (!mem) { failMatching.push({ row: r, reason: `no roster match for G${r.group_number} ${r.last_name}, ${r.first_name}` }); continue; }
+      const warning = (!Number.isNaN(maxScore) && maxScore > 0 && score > maxScore)
+        ? `score ${score} exceeds max ${maxScore}`
+        : null;
       matched.push({
         group_member_id: mem.id,
         group_id: mem.group_id,
         classroom_id: selectedId,
-        category: CATEGORIES.includes(String(r.category).toLowerCase()) ? String(r.category).toLowerCase() : "quiz",
+        category,
         item_label: String(r.item_label || ""),
         score: Number(r.score) || 0,
-        max_score: Number(r.max_score) || 0,
+        max_score: maxScore || 0,
         encoded_by: user.id,
+        warning,
       });
     }
     // Dedupe within the CSV itself — the last row for the same
@@ -153,12 +175,15 @@ export default function ScoreImport() {
       const prior = existingByKey.get(importKey(row));
       if (prior) {
         toUpdate.push({ id: prior.id, score: row.score, max_score: row.max_score, encoded_by: user.id });
-        updateInfo.push({ label: labelFor(row), category: row.category, oldScore: prior.score ?? 0, newScore: row.score, newMax: row.max_score });
+        updateInfo.push({ label: labelFor(row), category: row.category, oldScore: prior.score ?? 0, newScore: row.score, newMax: row.max_score, warning: row.warning });
       } else {
-        toCreate.push(row);
+        // `warning` is preview-only metadata; never send it to the database.
+        const { warning, ...cleanRow } = row;
+        toCreate.push(cleanRow);
       }
     }
-    return { toCreate, toUpdate, updateInfo, dupes, fail: failMatching.length };
+    const warnings = [...byKey.values()].filter((row) => row.warning);
+    return { toCreate, toUpdate, updateInfo, dupes, fail: failMatching.length, failDetails: failMatching.slice(0, 8), failHidden: Math.max(0, failMatching.length - 8), warnings: warnings.slice(0, 8).map((w) => ({ ...w, label: labelFor(w) })), warningCount: warnings.length };
   }
 
   function labelFor(row) {
@@ -269,6 +294,28 @@ export default function ScoreImport() {
                     <span className="ml-auto text-ink/70">{u.oldScore} → <span className="font-bold">{u.newScore}</span> / {u.newMax}</span>
                   </div>
                 ))}
+              </div>
+            )}
+            {preview.warningCount > 0 && (
+              <div className="rounded-lg border border-clay-sun/40 bg-clay-sun/10 p-3 text-xs">
+                <p className="font-display font-bold mb-1 text-clay-coral">{preview.warningCount} row{preview.warningCount === 1 ? "" : "s"} to double-check</p>
+                <ul className="list-disc pl-4 space-y-0.5 text-ink/70">
+                  {preview.warnings.map((w, i) => (
+                    <li key={i}><span className="font-display font-bold">{w.label || labelFor(w)}</span> ({w.category.replace("_", " ")}): {w.warning}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {preview.fail > 0 && (
+              <div className="rounded-lg border border-clay-coral/40 bg-clay-coral/5 p-3 text-xs">
+                <p className="font-display font-bold mb-1 text-clay-coral">{preview.fail} row{preview.fail === 1 ? "" : "s"} could not be matched</p>
+                <ul className="list-disc pl-4 space-y-0.5 text-ink/70">
+                  {preview.failDetails.map((f, i) => (
+                    <li key={i}><span className="font-display font-bold">G{f.row.group_number} {f.row.last_name}, {f.row.first_name}</span> — {f.reason}</li>
+                  ))}
+                </ul>
+                {preview.failHidden > 0 && <p className="mt-1 text-ink/50">and {preview.failHidden} more…</p>}
+                <p className="mt-1 text-ink/55">Fix the group number or name spelling to match the roster exactly, then upload again.</p>
               </div>
             )}
             <p className="text-xs text-ink/55">Scores already on file for the same category + item are updated, not duplicated.</p>

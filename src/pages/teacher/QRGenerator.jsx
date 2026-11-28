@@ -4,6 +4,7 @@ const db = globalThis.__B44_DB__;
 import { useState, useEffect } from "react";
 import { useAuth } from "@/lib/AuthContext";
 import { createGeneralQrBatch } from "@/lib/secureActions";
+import { saveCsv } from "@/lib/csvExport";
 
 import ClayButton from "@/components/ClayButton";
 import ClayCard from "@/components/ClayCard";
@@ -63,14 +64,9 @@ export default function TeacherQRGenerator() {
   }
 
   function downloadCSV() {
-    const rows = [["hash", "type", "base_points", "created_at"]];
-    for (const c of codes) { rows.push([c.hash, c.qr_type, c.base_points, c.created_date]); }
-    const csv = rows.map((r) => r.join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = "uniclass-general-qr-codes.csv"; a.click();
-    URL.revokeObjectURL(url);
+    const headers = ["hash", "type", "base_points", "created_at"];
+    const rows = codes.map((c) => [c.hash, c.qr_type, c.base_points, c.created_date]);
+    saveCsv("uniclass-general-qr-codes.csv", headers, rows);
   }
 
   return (
