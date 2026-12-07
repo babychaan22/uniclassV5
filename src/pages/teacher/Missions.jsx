@@ -11,11 +11,12 @@ import ClayCard from "@/components/ClayCard";
 import ClayChip from "@/components/ClayChip";
 import { Switch } from "@/components/ui/switch";
 import GroupBadgeMarkers from "@/components/GroupBadgeMarkers";
-import { Plus, Loader2, Sparkles, Upload, X, Pencil, Check, RotateCcw, Archive, ArchiveRestore, BookmarkPlus, Trash2 } from "lucide-react";
+import { Plus, Loader2, Sparkles, Upload, X, Pencil, Check, RotateCcw, Archive, ArchiveRestore, BookmarkPlus, Trash2, Users, BookOpen } from "lucide-react";
 import { supabase } from "@/api/supabaseClient";
 import { setMissionApproval, approvePowerUpForAllClasses, updateMission, generatePendingPowerUps, archiveMission as archiveMissionRpc } from "@/lib/secureActions";
 import MissionPreview from "@/components/teacher/MissionPreview";
 import MissionAnswerReview from "@/components/teacher/MissionAnswerReview";
+import BulkMissionAssignment from "@/components/teacher/BulkMissionAssignment";
 import { ROUTES } from '@/lib/routes';
 import { invokeLLM } from "@/lib/aiService";
 import NovaEmptyState from "@/components/mascot/NovaEmptyState";
@@ -171,6 +172,7 @@ export default function TeacherMissions() {
   // template, and a template prefills the creation form below.
   const [templates, setTemplates] = useState([]);
   const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [bulkAssign, setBulkAssign] = useState({ open: false, mission: null });
 
   useEffect(() => {
     const intervention = location.state?.intervention;
@@ -586,7 +588,11 @@ export default function TeacherMissions() {
     <div className="mx-auto max-w-6xl space-y-5 sm:space-y-6">
       <section className="grid gap-4 lg:grid-cols-[1fr_minmax(310px,.7fr)] lg:items-center">
         <div><p className="text-sm font-semibold text-[var(--uc-purple)]">Formative assessment</p><h1 className="uc-page-title mt-1 text-3xl sm:text-4xl">Create a mission</h1><p className="mt-1 text-sm leading-relaxed text-ink/60">Design a focused assessment, attach question visuals when they help, then target the learners who need it.</p></div>
-        <NovaMessage variant="assessment" tone="violet" title="Great questions create brighter learning.">Nova can help you prepare a student-ready formative check.</NovaMessage>
+        <div className="flex items-center gap-2">
+          <NovaMessage variant="assessment" tone="violet" title="Great questions create brighter learning.">Nova can help you prepare a student-ready formative check.</NovaMessage>
+          <ClayButton color="sky" size="sm" onClick={() => setBulkAssign({ open: true, mission: null })}><Users className="w-4 h-4" /> Bulk Assign</ClayButton>
+          <a href={ROUTES.TEACHER.MISSION_TEMPLATES}><ClayButton variant="outline" size="sm"><BookOpen className="w-4 h-4" /> Template Library</ClayButton></a>
+        </div>
       </section>
 
       <ClayCard className="p-5">
@@ -1033,6 +1039,12 @@ export default function TeacherMissions() {
           </ClayCard>
         );
       })}
+      <BulkMissionAssignment
+        open={bulkAssign.open}
+        onClose={() => setBulkAssign({ open: false, mission: null })}
+        initialMission={bulkAssign.mission}
+        teacherClasses={teacherClasses}
+      />
     </div>
   );
 }

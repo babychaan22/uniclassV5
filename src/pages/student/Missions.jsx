@@ -22,6 +22,16 @@ import { completeLearningReview, ensureDailyPowerUp, getPersonalRewardDashboard,
 import { formatMissionDeadline, isDailyFoundationMission, isMissionLocked, manilaDateKey } from '@/lib/missionProgress';
 import MissionImage from '@/components/student/MissionImage';
 
+function readDraft(missionId, groupId) {
+  try {
+    const raw = window.localStorage.getItem(`uniclass:mission-draft:${missionId}:${groupId}`);
+    const draft = raw ? JSON.parse(raw) : null;
+    return draft && typeof draft.answers === "object" ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function StudentMissions() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -287,11 +297,24 @@ export default function StudentMissions() {
               const sub = subs.find((s) => s.mission_id === m.id);
               const isAi = m.formative_type && m.formative_type !== "manual";
               let questionMax = m.max_score;
-              if (isAi && m.formative_type !== 'drag_drop' && m.formative_type !== 'fill_in_blank') {
-                try { questionMax = JSON.parse(m.ai_content || '{}').questions?.length || m.max_score; } catch {}
-              } else if (isAi && m.formative_type === 'fill_in_blank') {
-                try { questionMax = (JSON.parse(m.ai_content || '{}').questions || []).reduce((total, question) => total + (String(question.prompt || '').match(/\{\{[^}]+\}\}/g)?.length || 0), 0) || m.max_score; } catch {}
+              let questions = [];
+              if (isAi && m.ai_content) {
+                try {
+                  const parsed = JSON.parse(m.ai_content);
+                  questions = Array.isArray(parsed.questions) ? parsed.questions : [];
+                  if (isAi && m.formative_type !== 'drag_drop' && m.formative_type !== 'fill_in_blank') {
+                    questionMax = questions.length || m.max_score;
+                  } else if (isAi && m.formative_type === 'fill_in_blank') {
+                    questionMax = questions.reduce((total, question) => total + (String(question.prompt || '').match(/\{\{[^}]+\}\}/g)?.length || 0), 0) || m.max_score;
+                  } else if (isAi && m.formative_type === 'drag_drop') {
+                    questionMax = (parsed.left || []).length || m.max_score;
+                  }
+                } catch {}
               }
+              const draft = readDraft(m.id, group.id);
+              const answeredCount = draft ? Object.keys(draft.answers || {}).length : 0;
+              const hasProgress = answeredCount > 0 && answeredCount < questionMax;
+              const isComplete = answeredCount >= questionMax && questionMax > 0;
               const header = (
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -303,8 +326,14 @@ export default function StudentMissions() {
                       {formatMissionDeadline(m) && <ClayChip color={isMissionLocked(m) ? "coral" : "sky"}>{isMissionLocked(m) ? `Locked ${formatMissionDeadline(m)}` : `Due ${formatMissionDeadline(m)}`}</ClayChip>}
                       {isAi && <ClayChip color="purple">{m.formative_type.replace("_", " ")}</ClayChip>}
                     </div>
+                    {isAi && hasProgress && (
+                      <div className="mt-2 flex items-center gap-2 text-xs">
+                        <div className="h-2 w-24 rounded-full bg-ink/10 overflow-hidden"><div className="h-full bg-clay-purple transition-all" style={{ width: `${(answeredCount / questionMax) * 100}%` }} /></div>
+                        <span className="font-mono text-ink/60">{answeredCount}/{questionMax} answered</span>
+                      </div>
+                    )}
                   </div>
-                  {sub ? <ClayChip color="lime">{`${sub.score}/${questionMax} -> ${sub.xp_earned} XP`}</ClayChip> : <ClayChip color="sun">To do</ClayChip>}
+                  {sub ? <ClayChip color="lime">{`${sub.score}/${questionMax} -> ${sub.xp_earned} XP`}</ClayChip> : hasProgress ? <ClayChip color="purple">Resume</ClayChip> : <ClayChip color="sun">To do</ClayChip>}
                 </div>
               );
               if (isAi) {

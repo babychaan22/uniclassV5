@@ -35,6 +35,7 @@ export const ROUTES = {
     FAMILY_SUMMARIES:    '/teacher/family-summaries',
     HELP_GUIDE:         '/teacher/help-guide',
     BADGES:             '/teacher/badges',
+    MISSION_TEMPLATES:  '/teacher/mission-templates',
   },
 
   STUDENT: {

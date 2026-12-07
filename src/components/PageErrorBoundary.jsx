@@ -1,6 +1,23 @@
 import { Component } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 
+let errorReporter = null;
+
+export function setErrorReporter(reporter) {
+  errorReporter = reporter;
+}
+
+function reportError(error, errorInfo) {
+  if (errorReporter) {
+    try {
+      errorReporter(error, errorInfo);
+    } catch (reportingError) {
+      console.error('[PageErrorBoundary] Error reporter failed:', reportingError);
+    }
+  }
+  console.error("[PageErrorBoundary]", error, errorInfo);
+}
+
 /** Keeps a page failure inside the app shell, with a safe retry path. */
 export default class PageErrorBoundary extends Component {
   state = { error: null, attempt: 0 };
@@ -10,7 +27,7 @@ export default class PageErrorBoundary extends Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    console.error("[PageErrorBoundary]", error, errorInfo);
+    reportError(error, errorInfo);
   }
 
   componentDidUpdate(previousProps) {

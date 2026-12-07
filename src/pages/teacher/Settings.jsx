@@ -1,7 +1,7 @@
 
 const db = globalThis.__B44_DB__;
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/lib/AuthContext";
 import { getTeacherClassroom, invalidateTeacherClassroom } from "@/lib/teacherClassroom";
@@ -12,7 +12,7 @@ import ClayCard from "@/components/ClayCard";
 import ClayChip from "@/components/ClayChip";
 import UserAvatar, { AVATAR_OPTIONS, DEFAULT_STUDENT_AVATAR } from "@/components/visual/UserAvatar";
 import { NovaAsset, UIAsset } from "@/components/visual/UIAsset";
-import { Settings as SettingsIcon, Loader2, Save, Check, User, Calendar, RefreshCw, SlidersHorizontal, Hash, Trash2, Copy } from "lucide-react";
+import { Settings as SettingsIcon, Loader2, Save, Check, User, Calendar, RefreshCw, SlidersHorizontal, Hash, Trash2, Copy, Users, Mail, ShieldCheck, Wifi, Link2 } from "lucide-react";
 import { ROUTES } from '@/lib/routes';
 import ClassDaySelector from "@/components/ClassDaySelector";
 import { hasClassDays, normalizeClassDays } from "@/lib/classDays";
@@ -32,6 +32,7 @@ const TABS = [
   { id: "weights", label: "Grading Weights", icon: SlidersHorizontal },
   { id: "code", label: "Class Code", icon: Hash },
   { id: "terms", label: "Grading Terms", icon: Calendar },
+  { id: "collaboration", label: "Collaboration", icon: Users },
 ];
 
 function genCode() {
@@ -55,6 +56,13 @@ export default function TeacherSettings() {
   const [termForm, setTermForm] = useState({ term_label: "Term 1", start_date: "", end_date: "" });
   const [saving, setSaving] = useState(null);
   const [msg, setMsg] = useState(null);
+  // Co-teacher collaboration state
+  const [coTeachers, setCoTeachers] = useState([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviting, setInviting] = useState(false);
+  const [presenceChannel, setPresenceChannel] = useState(null);
+  const [onlineTeachers, setOnlineTeachers] = useState(new Set());
+  const presenceRef = useRef(null);
 
   useEffect(() => { load(); }, [user]);
 
@@ -74,6 +82,133 @@ export default function TeacherSettings() {
     setFullName(user.full_name || "");
     setLoading(false);
   }
+
+  // Co-teacher collaboration functions
+  async function loadCoTeachers() {
+    if (!classroom) return;
+    try {
+      const { data, error } = await supabase
+        .from('classroom')
+        .select('co_teacher_emails, teacher_id')
+        .eq('id', classroom.id)
+        .single();
+      if (error) throw error;
+      const emails = data?.co_teacher_emails || [];
+      const teachers = [];
+      for (const email of emails) {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('id, full_name, avatar_key, email')
+          .eq('email', email)
+          .single();
+        if (profile) teachers.push({ ...profile, isOwner: profile.id === data.teacher_id });
+      }
+      // Add owner if not in list
+      if (data.teacher_id && !teachers.some(t => t.id === data.teacher_id)) {
+        const { data: owner } = await supabase
+          .from('profiles')
+          .select('id, full_name, avatar_key, email')
+          .eq('id', data.teacher_id)
+          .single();
+        if (owner) teachers.unshift({ ...owner, isOwner: true });
+      }
+      setCoTeachers(teachers);
+    } catch (err) {
+      console.warn('Could not load co-teachers:', err.message);
+    }
+  }
+
+  async function inviteCoTeacher() {
+    if (!inviteEmail.trim() || !classroom) return;
+    setInviting(true);
+    try {
+      const { data: existing } = await supabase
+        .from('profiles')
+        .select('id, email')
+        .eq('email', inviteEmail.trim().toLowerCase())
+        .single();
+      if (!existing) { flash(false, "No teacher account found with that email."); return; }
+      const currentEmails = classroom.co_teacher_emails || [];
+      if (currentEmails.includes(inviteEmail.trim().toLowerCase())) { flash(false, "This teacher is already a co-teacher."); return; }
+      if (existing.id === classroom.teacher_id) { flash(false, "You are the class owner."); return; }
+      const updatedEmails = [...currentEmails, inviteEmail.trim().toLowerCase()];
+      const { error } = await supabase
+        .from('classroom')
+        .update({ co_teacher_emails: updatedEmails })
+        .eq('id', classroom.id);
+      if (error) throw error;
+      setClassroom({ ...classroom, co_teacher_emails: updatedEmails });
+      await loadCoTeachers();
+      setInviteEmail("");
+      flash(true, "Co-teacher invited successfully.");
+    } catch (err) {
+      flash(false, err.message || "Could not invite co-teacher.");
+    } finally {
+      setInviting(false);
+    }
+  }
+
+  async function removeCoTeacher(email) {
+    if (!classroom) return;
+    try {
+      const updatedEmails = (classroom.co_teacher_emails || []).filter(e => e !== email);
+      const { error } = await supabase
+        .from('classroom')
+        .update({ co_teacher_emails: updatedEmails })
+        .eq('id', classroom.id);
+      if (error) throw error;
+      setClassroom({ ...classroom, co_teacher_emails: updatedEmails });
+      await loadCoTeachers();
+      flash(true, "Co-teacher removed.");
+    } catch (err) {
+      flash(false, err.message || "Could not remove co-teacher.");
+    }
+  }
+
+  function setupPresence() {
+    if (!classroom || presenceRef.current) return;
+    const channel = supabase.channel(`classroom-presence-${classroom.id}`, {
+      config: { presence: { key: user.id } },
+    });
+    channel.on('presence', { event: 'sync' }, () => {
+      const state = channel.presenceState();
+      const online = new Set();
+      Object.values(state).forEach(presences => {
+        presences.forEach(p => online.add(p.user_id));
+      });
+      setOnlineTeachers(online);
+    }).subscribe(async (status) => {
+      if (status === 'SUBSCRIBED') {
+        await channel.track({
+          user_id: user.id,
+          user_name: user.full_name || user.email,
+          user_avatar: user.avatar_key || DEFAULT_STUDENT_AVATAR,
+          online_at: new Date().toISOString(),
+        });
+      }
+    });
+    presenceRef.current = channel;
+    setPresenceChannel(channel);
+  }
+
+  function teardownPresence() {
+    if (presenceRef.current) {
+      presenceRef.current.unsubscribe();
+      presenceRef.current = null;
+      setPresenceChannel(null);
+      setOnlineTeachers(new Set());
+    }
+  }
+
+  useEffect(() => {
+    if (tab === "collaboration" && classroom) {
+      loadCoTeachers();
+      setupPresence();
+    } else {
+      teardownPresence();
+    }
+    return () => teardownPresence();
+  }, [tab, classroom, user]);
 
   function flash(ok, text) { setMsg({ ok, text }); setTimeout(() => setMsg(null), 2500); }
 
@@ -371,7 +506,7 @@ export default function TeacherSettings() {
               </div>
             </form>
           </ClayCard>
-          {terms.length === 0 ? (
+{terms.length === 0 ? (
             <p className="text-ink/50 text-sm text-center">No terms yet. Create your first grading term above.</p>
           ) : (
             <div className="space-y-3">
@@ -395,6 +530,92 @@ export default function TeacherSettings() {
             </div>
           )}
         </>
+      )}
+
+      {tab === "collaboration" && (
+        <div className="space-y-4">
+          <ClayCard className="p-5 space-y-4">
+            <div className="flex items-center gap-3">
+              <UIAsset name="team" className="h-11 w-11" />
+              <div>
+                <h2 className="font-display text-xl font-extrabold text-[var(--uc-navy-950)]">Teacher Collaboration</h2>
+                <p className="text-sm text-ink/60">Invite co-teachers to share this classroom. They can create missions, grade submissions, and view analytics. Live presence shows who's currently online.</p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border-2 border-clay-purple/20 bg-clay-purple/10 p-4">
+              <h3 className="font-display font-bold mb-3 flex items-center gap-2"><Users className="h-5 w-5" /> Current Co-Teachers</h3>
+              {coTeachers.length === 0 ? (
+                <p className="text-sm text-ink/60">No co-teachers yet. Invite one below.</p>
+              ) : (
+                <div className="space-y-2">
+                  {coTeachers.map((teacher) => (
+                    <div key={teacher.id} className="flex items-center justify-between gap-3 rounded-lg border border-ink/10 bg-white p-3">
+                      <div className="flex items-center gap-3">
+                        <UserAvatar name={teacher.full_name || teacher.email} avatarKey={teacher.avatar_key || DEFAULT_STUDENT_AVATAR} size="md" />
+                        <div>
+                          <p className="font-display font-bold text-sm">{teacher.full_name || teacher.email}</p>
+                          <p className="text-xs text-ink/50">{teacher.email}</p>
+                        </div>
+                        {onlineTeachers.has(teacher.id) && (
+                          <ClayChip color="lime" size="sm"><Wifi className="w-3 h-3" /> Online</ClayChip>
+                        )}
+                        {teacher.isOwner && (
+                          <ClayChip color="purple" size="sm"><ShieldCheck className="w-3 h-3" /> Owner</ClayChip>
+                        )}
+                      </div>
+                      {!teacher.isOwner && !teacher.id === user.id && (
+                        <button onClick={() => removeCoTeacher(teacher.email)} className="clay-btn bg-clay-coral text-white px-3 py-2" title="Remove co-teacher"><Trash2 className="w-4 h-4" /></button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border-2 border-ink/10 bg-cream p-4">
+              <h3 className="font-display font-bold mb-3 flex items-center gap-2"><Mail className="h-5 w-5" /> Invite Co-Teacher</h3>
+              <p className="text-sm text-ink/60 mb-3">Enter the email of a teacher with a UniClass account. They will gain full access to this classroom.</p>
+              <div className="flex gap-2">
+                <input type="email" className="clay-input flex-1" placeholder="teacher@school.edu" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
+                <ClayButton color="purple" onClick={inviteCoTeacher} disabled={inviting || !inviteEmail.trim()}>
+                  {inviting ? <Loader2 className="w-4 h-4 animate-spin" /> : <><User className="w-4 h-4" /> Invite</>}
+                </ClayButton>
+              </div>
+              <p className="mt-2 text-xs text-ink/50">Invited teachers must have an existing UniClass account. They will see this classroom in their dashboard immediately.</p>
+            </div>
+
+            <div className="rounded-xl border-2 border-clay-sky/20 bg-clay-sky/10 p-4">
+              <h3 className="font-display font-bold mb-3 flex items-center gap-2"><Link2 className="h-5 w-5" /> Share Classroom Link</h3>
+              <p className="text-sm text-ink/60 mb-3">Send this link to co-teachers for quick access. They must be invited first.</p>
+              <div className="flex gap-2">
+                <code className="flex-1 bg-white rounded px-3 py-2 text-sm font-mono truncate">{window.location.origin}/teacher/dashboard?class={classroom.id}</code>
+                <ClayButton color="sky" size="sm" onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/teacher/dashboard?class=${classroom.id}`); flash(true, "Link copied."); }}><Copy className="w-4 h-4" /> Copy</ClayButton>
+              </div>
+            </div>
+          </ClayCard>
+
+          <ClayCard className="p-4">
+            <h3 className="font-display font-bold mb-3 flex items-center gap-2"><Wifi className="h-5 w-5" /> Live Presence Status</h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="rounded-lg border border-ink/10 bg-white p-3">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className={`w-2 h-2 rounded-full ${onlineTeachers.has(user.id) ? 'bg-clay-lime' : 'bg-clay-coral'}`} />
+                  <span className="font-display font-bold text-sm">You</span>
+                </div>
+                <p className="text-xs text-ink/60">{onlineTeachers.has(user.id) ? 'Connected to live updates' : 'Disconnected — changes may not sync in real-time'}</p>
+              </div>
+              <div className="rounded-lg border border-ink/10 bg-white p-3">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className={`w-2 h-2 rounded-full ${onlineTeachers.size > (onlineTeachers.has(user.id) ? 1 : 0) ? 'bg-clay-lime' : 'bg-clay-coral'}`} />
+                  <span className="font-display font-bold text-sm">Other Teachers</span>
+                </div>
+                <p className="text-xs text-ink/60">{onlineTeachers.size > (onlineTeachers.has(user.id) ? 1 : 0) ? `${onlineTeachers.size - (onlineTeachers.has(user.id) ? 1 : 0)} co-teacher${onlineTeachers.size - (onlineTeachers.has(user.id) ? 1 : 0) === 1 ? '' : 's'} online` : 'No other teachers currently viewing this classroom'}</p>
+              </div>
+            </div>
+            <p className="mt-3 text-xs text-ink/50">Presence updates in real-time. When co-teachers open this classroom, you'll see them here. Mission changes, grading, and analytics refresh automatically across all connected teachers.</p>
+          </ClayCard>
+        </div>
       )}
         </div>
       </div>

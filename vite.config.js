@@ -11,6 +11,7 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
+      external: ['@sentry/react', 'logrocket'],
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],

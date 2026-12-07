@@ -41,6 +41,7 @@ const TeacherMissionArchive = lazy(() => import('./pages/teacher/MissionArchive'
 const TeacherHelpGuide = lazy(() => import('./pages/teacher/HelpGuide'));
 const TeacherExportData = lazy(() => import('./pages/teacher/ExportData'));
 const TeacherFamilySummaries = lazy(() => import('./pages/teacher/FamilySummaries'));
+const TeacherMissionTemplates = lazy(() => import('./pages/teacher/MissionTemplates'));
 const StudentOnboarding = lazy(() => import('./pages/student/Onboarding'));
 const StudentDashboard = lazy(() => import('./pages/student/Dashboard'));
 const StudentAttendance = lazy(() => import('./pages/student/Attendance'));
@@ -57,6 +58,7 @@ const AuthCallback = lazy(() => import('./pages/AuthCallback'));
 const CheckEmail = lazy(() => import('./pages/CheckEmail'));
 const FamilyReply = lazy(() => import('./pages/FamilyReply'));
 const FamilyStandingReply = lazy(() => import('./pages/FamilyStandingReply'));
+const ParentDashboard = lazy(() => import('./pages/ParentDashboard'));
 const Leaderboard = lazy(() => import('./pages/Leaderboard'));
 const StudentLeaderboard = lazy(() => import('./pages/student/Leaderboard'));
 
@@ -118,6 +120,7 @@ const AuthenticatedApp = () => {
       {/* Guardian reply page — no login, opened through the summary share token */}
       <Route path={ROUTES.FAMILY_REPLY} element={<FamilyReply />} />
       <Route path={ROUTES.FAMILY_LINK} element={<FamilyStandingReply />} />
+      <Route path="/parent/:token" element={<ParentDashboard />} />
 
       {/* Protected routes — require authentication */}
       <Route element={<ProtectedRoute unauthenticatedElement={<Navigate to={ROUTES.LOGIN} replace />} />}>
@@ -144,9 +147,10 @@ const AuthenticatedApp = () => {
           <Route path={ROUTES.TEACHER.ACTIVITIES} element={<TeacherActivities />} />
           <Route path={ROUTES.TEACHER.ATTENDANCE} element={<TeacherAttendance />} />
           <Route path={ROUTES.TEACHER.EXPORT_DATA} element={<TeacherExportData />} />
-          <Route path={ROUTES.TEACHER.FAMILY_SUMMARIES} element={<TeacherFamilySummaries />} />
+<Route path={ROUTES.TEACHER.FAMILY_SUMMARIES} element={<TeacherFamilySummaries />} />
           <Route path={ROUTES.TEACHER.HELP_GUIDE} element={<TeacherHelpGuide />} />
-          </Route>
+          <Route path={ROUTES.TEACHER.MISSION_TEMPLATES} element={<TeacherMissionTemplates />} />
+        </Route>
           <Route path={ROUTES.LEADERBOARD} element={<Leaderboard />} />
           <Route path={ROUTES.STUDENT.ONBOARDING} element={<StudentOnboarding />} />
           <Route path={ROUTES.STUDENT.DASHBOARD} element={<StudentDashboard />} />
